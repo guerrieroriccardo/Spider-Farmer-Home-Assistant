@@ -1,0 +1,7 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+mosquitto/data/
+mosquitto/log/
+*.log
