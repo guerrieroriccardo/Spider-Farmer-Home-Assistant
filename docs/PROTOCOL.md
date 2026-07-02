@@ -12,16 +12,29 @@ Everything here was obtained by direct observation, not from any vendor source.
 
 ## 1. Transport
 
-BLE GATT, vendor service `FF00`:
+BLE GATT, vendor service `00FF`:
 
 | UUID | Role | Direction |
 |------|------|-----------|
-| `0000ff00-0000-1000-8000-00805f9b34fb` | GGS service | — |
+| `000000ff-0000-1000-8000-00805f9b34fb` | GGS service (0x**00FF**) | — |
 | `0000ff01-0000-1000-8000-00805f9b34fb` | Status notifications | device → client |
 | `0000ff02-0000-1000-8000-00805f9b34fb` | Command write | client → device |
 
-* Set ATT MTU to **517** after connecting so single-packet messages aren't split.
-* The CCCD (`0x2902`) on `FF01` must be written to enable notifications.
+* ⚠️ **The enclosing service is `0x00FF`, not `0xFF00`.** It's easy to assume
+  `FF00` from the `FF01`/`FF02` characteristics, and clients that address the
+  *characteristic* directly (e.g. `bleak`) never notice. But a client that fetches
+  the *service* by UUID first (e.g. the ESP32 `getService`) must use `0x00FF`, or
+  discovery silently fails. Confirmed against a device service dump.
+* Set the ATT MTU to **517** after connecting. This matters more than it looks:
+  `getDevSta` is pretty-printed (spaces) and ≈290 B, and the device sends it
+  **unframed** — if the negotiated MTU is smaller than the payload it is
+  **truncated, not fragmented**, and the tail fields are lost. Constrained stacks
+  that can't negotiate a large MTU (some ESP32 builds cap near ~276) therefore
+  lose the fields at the end (`blower`). Raise the *local* MTU, not just the
+  per-connection request.
+* The CCCD (`0x2902`) on `FF01` must be written to enable notifications. On some
+  ESP32 cores `registerForNotify()` doesn't actually write it — write `0x0001`
+  explicitly.
 * The controller accepts **one BLE central at a time**. While a client is
   connected, the phone app falls back to its Wi-Fi/cloud path.
 * BLE operates independently of the device's Wi-Fi/cloud link — both can be
@@ -35,7 +48,7 @@ replies and unsolicited telemetry arrive as `FF01` notifications.
 Every reply echoes the `method` and carries a standard envelope:
 
 ```json
-{ "method":"getDevSta", "pid":"D0CF137C834C", "pcode":1004,
+{ "method":"getDevSta", "pid":"AABBCCDDEEFF", "pcode":1004,
   "uid":"168177", "UTC":1782843524, "code":200, "msg":"ok", "data":{ ... } }
 ```
 
@@ -64,7 +77,12 @@ to `FF02` for an on-demand refresh; it replies in kind.
 
 ## 4. getDevSta — environment & outputs
 
-Arrives as **raw single-packet JSON** (≈278 B, fits one MTU; no framing).
+Arrives as **raw JSON, no framing** — but it's **pretty-printed with spaces** and
+≈290 B, so it only fits in "one packet" if the negotiated ATT MTU is large enough.
+Because it is unframed, a too-small MTU **truncates** it (the device does not
+fragment it the way it fragments `getSysSta`), and the trailing `blower` block is
+the first casualty. See §1 on raising the MTU. Field order (front → back):
+`sensor` → `light` → `light2` → `blower`; whatever exceeds the MTU is simply gone.
 
 ```json
 { "method":"getDevSta", ...,
@@ -98,7 +116,7 @@ Reassembled payload:
     "ver":"3.2", "hwcode":1, "hwver":"2.7",
     "buildTime":"Aug 29 2025 09:03:25",
     "localtime":"...", "timezone":"Europe/Rome", "upTime":82877, "mem":1187,
-    "wifi":{ "isConnect":1, "rssi":-61, "ip":"172.17.1.72", "mac":"...", ... },
+    "wifi":{ "isConnect":1, "rssi":-61, "ip":"192.168.1.72", "mac":"...", ... },
     "eth":{ "isConnect":0 },
     "mqtt":{ "isConnect":1, "connectTime":2278 },
     "bluetooth":{ "isConnect":1, "connectTime":10 } } } }
